@@ -88,18 +88,26 @@ public class AdjacencyMatrixGraph<T> implements Graph<T> {
         }
 
         vertices.remove(index);
+        int last = vertices.size();
 
-        for (int i = index; i < vertices.size(); i++) {
+        for (int i = index; i < last; i++) {
             for (int j = 0; j < maxVertices; j++) {
                 adjacencyMatrix[i][j] = adjacencyMatrix[i + 1][j];
             }
         }
 
         for (int i = 0; i < maxVertices; i++) {
-            for (int j = index; j < vertices.size(); j++) {
+            for (int j = index; j < last; j++) {
                 adjacencyMatrix[i][j] = adjacencyMatrix[i][j + 1];
             }
         }
+
+        // The old last row and column now hold stale copies: reset them so a new vertex starts unconnected.
+        for (int k = 0; k < maxVertices; k++) {
+            adjacencyMatrix[last][k] = Double.POSITIVE_INFINITY;
+            adjacencyMatrix[k][last] = Double.POSITIVE_INFINITY;
+        }
+        adjacencyMatrix[last][last] = 0;
 
         return true;
     }

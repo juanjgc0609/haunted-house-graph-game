@@ -37,11 +37,12 @@ public class AdjacencyListGraph<T> implements Graph<T> {
      * @param source The source vertex.
      * @param destination The destination vertex.
      * @param weight The weight of the edge.
-     * @return true if the edge was added, false if it already exists or vertices are missing.
+     * @return true if the edge was added, false if it already exists, it is a self-loop or vertices are missing.
      */
     @Override
     public boolean addEdge(T source, T destination, double weight) {
-        if (!adjacencyList.containsKey(source) || !adjacencyList.containsKey(destination)) {
+        if (!adjacencyList.containsKey(source) || !adjacencyList.containsKey(destination)
+                || source.equals(destination)) {
             return false;
         }
 
@@ -199,6 +200,9 @@ public class AdjacencyListGraph<T> implements Graph<T> {
     @Override
     public List<T> breadthFirstSearch(T startVertex) {
         List<T> result = new ArrayList<>();
+        if (!adjacencyList.containsKey(startVertex)) {
+            return result;
+        }
         Set<T> visited = new HashSet<>();
         Queue<T> queue = new LinkedList<>();
 
@@ -209,7 +213,7 @@ public class AdjacencyListGraph<T> implements Graph<T> {
             T current = queue.poll();
             result.add(current);
 
-            for (Edge<T> edge : adjacencyList.getOrDefault(current, new ArrayList<>())) {
+            for (Edge<T> edge : adjacencyList.get(current)) {
                 if (!visited.contains(edge.getDestination())) {
                     visited.add(edge.getDestination());
                     queue.offer(edge.getDestination());
@@ -230,30 +234,38 @@ public class AdjacencyListGraph<T> implements Graph<T> {
      */
     @Override
     public List<T> dijkstra(T source, T destination) {
+        if (!adjacencyList.containsKey(source) || !adjacencyList.containsKey(destination)) {
+            return new ArrayList<>();
+        }
         Map<T, Double> distances = new HashMap<>();
         Map<T, T> previous = new HashMap<>();
-        PriorityQueue<T> queue = new PriorityQueue<>(Comparator.comparing(distances::get));
+        // Each entry keeps the distance it was queued with. The priority of an element must not change
+        // while it is in the heap, so an improved distance is queued again and stale entries are skipped.
+        PriorityQueue<Map.Entry<T, Double>> queue = new PriorityQueue<>(Map.Entry.comparingByValue());
 
         for (T vertex : adjacencyList.keySet()) {
             distances.put(vertex, Double.POSITIVE_INFINITY);
         }
         distances.put(source, 0.0);
-        queue.offer(source);
+        queue.offer(new AbstractMap.SimpleEntry<>(source, 0.0));
 
         while (!queue.isEmpty()) {
-            T current = queue.poll();
-
+            Map.Entry<T, Double> entry = queue.poll();
+            T current = entry.getKey();
+            if (entry.getValue() > distances.get(current)) {
+                continue;
+            }
             if (current.equals(destination)) {
                 break;
             }
 
-            for (Edge<T> edge : adjacencyList.getOrDefault(current, new ArrayList<>())) {
+            for (Edge<T> edge : adjacencyList.get(current)) {
                 double newDistance = distances.get(current) + edge.getWeight();
 
                 if (newDistance < distances.get(edge.getDestination())) {
                     distances.put(edge.getDestination(), newDistance);
                     previous.put(edge.getDestination(), current);
-                    queue.offer(edge.getDestination());
+                    queue.offer(new AbstractMap.SimpleEntry<>(edge.getDestination(), newDistance));
                 }
             }
         }
