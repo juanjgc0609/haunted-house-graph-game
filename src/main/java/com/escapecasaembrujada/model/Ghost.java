@@ -17,9 +17,9 @@ public class Ghost implements Runnable {
 
     private String id;
     private String name;
-    private Room currentRoom;
+    private volatile Room currentRoom;
     private int damage;
-    private boolean isActive;
+    private volatile boolean isActive;
     private Random random;
     private GameEngine gameEngine;
     private int currentImageIndex = 0;
@@ -92,7 +92,11 @@ public class Ghost implements Runnable {
                     Thread.currentThread().interrupt();
                 }
 
-                randomRoom.setHasGhost(false);
+                // Leaving: the ghost no longer attacks there, and the room stays haunted only if another ghost is in it
+                currentRoom = null;
+                if (!gameEngine.isRoomHauntedByOtherGhost(randomRoom, this)) {
+                    randomRoom.setHasGhost(false);
+                }
             }
         }
     }

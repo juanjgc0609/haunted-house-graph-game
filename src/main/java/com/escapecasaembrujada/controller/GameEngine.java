@@ -31,9 +31,10 @@ public class GameEngine {
     private Player player;
     private List<Ghost> ghosts;
     private List<Thread> ghostThreads;
+    private Room entrance;
     private Room finalRoom;
     private int requiredObjectsToWin;
-    private boolean gameRunning;
+    private volatile boolean gameRunning;
     private Random random;
     private List<GameEventListener> listeners;
     private List<Room> playerPath;
@@ -47,7 +48,8 @@ public class GameEngine {
         this.ghosts = new CopyOnWriteArrayList<>();
         this.ghostThreads = new ArrayList<>();
         this.random = new Random();
-        this.listeners = new ArrayList<>();
+        // Ghost threads notify listeners while the interface may be adding or removing them
+        this.listeners = new CopyOnWriteArrayList<>();
         this.gameRunning = false;
         this.requiredObjectsToWin = 8; // Minimum number of objects to win
         this.playerPath = new ArrayList<>();
@@ -59,6 +61,10 @@ public class GameEngine {
      * @param useAdjacencyList If true, uses adjacency list graph; otherwise uses adjacency matrix.
      */
     public void initializeGame(boolean useAdjacencyList) {
+        // A new game must not keep the ghosts of the previous one
+        stopGame();
+        ghosts.clear();
+
         // Create the graph based on chosen structure
         if (useAdjacencyList) {
             houseGraph = new AdjacencyListGraph<>();
@@ -86,7 +92,7 @@ public class GameEngine {
         List<Room> rooms = new ArrayList<>();
 
         // Create a special entrance room
-        Room entrance = new Room("R001", "Entrada Principal", "La entrada a la casa embrujada", RoomType.ENTRANCE);
+        entrance = new Room("R001", "Entrada Principal", "La entrada a la casa embrujada", RoomType.ENTRANCE);
         rooms.add(entrance);
 
         // Auto-generate remaining rooms with random types and optional objects
@@ -115,6 +121,8 @@ public class GameEngine {
 
         // Crear conexiones (50+ aristas)
         createRoomConnections(rooms);
+
+        ensureEnoughObjects(rooms);
 
         // Configurar algunos cuartos como bloqueados
         setupBlockedRooms(rooms);
@@ -179,26 +187,70 @@ public class GameEngine {
     }
 
     /**
-     * Sets up the first 10 blocked rooms starting from index 10 in the room list.
-     * Each blocked room requires a specific object ID to unlock.
+     * Adds objects to random ordinary rooms until the house holds enough objects to open the exit.
      *
-     * @param rooms List of Room objects. Must contain at least 20 rooms.
+     * @param rooms All rooms; the first is the entrance and the last the exit.
      */
-    private void setupBlockedRooms(List<Room> rooms) {
-        for (int i = 0; i < 10; i++) {
-            Room room = rooms.get(10 + i);
-            room.setBlocked(true);
-            room.setRequiredObjectToUnlock("OBJ" + String.format("%03d", i + 1));
+    private void ensureEnoughObjects(List<Room> rooms) {
+        int total = rooms.stream().mapToInt(r -> r.getObjects().size()).sum();
+        int next = 1000;
+        while (total < requiredObjectsToWin) {
+            Room room = rooms.get(1 + random.nextInt(rooms.size() - 2));
+            room.addObject(createRandomObject(next++));
+            total++;
         }
     }
 
     /**
+     * Blocks the rooms at positions 10 to 19. Each one requires an object that lies in a room the
+     * player can reach from the entrance without crossing a blocked room, so every game can be won.
+     *
+     * @param rooms List of Room objects. Must contain at least 20 rooms.
+     */
+    private void setupBlockedRooms(List<Room> rooms) {
+        List<Room> toBlock = rooms.subList(10, 20);
+        Set<Room> blocked = new HashSet<>(toBlock);
+
+        List<GameObject> reachableObjects = new ArrayList<>();
+        for (Room room : roomsReachableAvoiding(blocked)) {
+            reachableObjects.addAll(room.getObjects());
+        }
+        if (reachableObjects.isEmpty()) {
+            return;
+        }
+
+        for (Room room : toBlock) {
+            room.setBlocked(true);
+            room.setRequiredObjectToUnlock(reachableObjects.get(random.nextInt(reachableObjects.size())).getId());
+        }
+    }
+
+    /**
+     * Rooms reachable from the entrance by BFS without entering any room of the given set.
+     */
+    private Set<Room> roomsReachableAvoiding(Set<Room> forbidden) {
+        Set<Room> visited = new HashSet<>();
+        Deque<Room> queue = new ArrayDeque<>();
+        visited.add(entrance);
+        queue.add(entrance);
+        while (!queue.isEmpty()) {
+            Room current = queue.poll();
+            for (Room next : houseGraph.getAdjacent(current)) {
+                if (!forbidden.contains(next) && visited.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return visited;
+    }
+
+    /**
      * Initializes the player and places them in the entrance room.
-     * Assumes the first vertex in the graph is the entrance.
+     * The adjacency list keeps its vertices in a hash map, so the entrance is taken from its own field
+     * and not from the order of the vertices.
      */
     private void createPlayer() {
         player = new Player("Yack");
-        Room entrance = houseGraph.getVertices().get(0);
         player.setCurrentRoom(entrance);
     }
 
@@ -220,7 +272,9 @@ public class GameEngine {
      */
     private void startGhostThreads() {
         for (Ghost ghost : ghosts) {
-            Thread ghostThread = new Thread(ghost);
+            Thread ghostThread = new Thread(ghost, "ghost-" + ghost.getId());
+            // Daemon threads let the program exit when the window closes
+            ghostThread.setDaemon(true);
             ghostThreads.add(ghostThread);
             ghostThread.start();
         }
@@ -360,6 +414,26 @@ public class GameEngine {
      * @param ghost The ghost that appeared. Must not be null.
      * @param room  The room where the ghost appeared. Must not be null.
      */
+    /**
+     * Tells whether another active ghost is still in the room, so a leaving ghost does not clear it.
+     *
+     * @param room Room to check.
+     * @param leaving Ghost that is leaving the room.
+     * @return true if some other active ghost is in the room.
+     */
+    public boolean isRoomHauntedByOtherGhost(Room room, Ghost leaving) {
+        return ghosts.stream().anyMatch(g -> g != leaving && g.isActive() && room.equals(g.getCurrentRoom()));
+    }
+
+    /**
+     * Stops the current game without notifying listeners: ghosts stop and the game is no longer running.
+     * Used when the player leaves to the menu or closes the window.
+     */
+    public void stopGame() {
+        gameRunning = false;
+        stopGhostThreads();
+    }
+
     public void notifyGhostAppearance(Ghost ghost, Room room) {
         notifyListeners("¡" + ghost.getName() + " ha aparecido en " + room.getName() + "!");
     }
@@ -560,7 +634,7 @@ public class GameEngine {
             return new HashMap<>();
         }
 
-        Room startRoom = allRooms.get(0); // Habitación de entrada
+        Room startRoom = entrance;
         List<Room> bfsOrder = houseGraph.breadthFirstSearch(startRoom);
 
         // Calcular niveles usando BFS
