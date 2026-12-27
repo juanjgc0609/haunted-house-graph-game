@@ -5,6 +5,7 @@ import com.escapecasaembrujada.controller.GameEventListener;
 import com.escapecasaembrujada.model.*;
 import com.escapecasaembrujada.structures.AdjacencyListGraph;
 import javafx.animation.AnimationTimer;
+import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -25,6 +26,7 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 
 import java.util.*;
 import java.util.Optional;
@@ -69,6 +71,8 @@ public class GameGUI extends Application implements GameEventListener {
     private boolean gameStarted = false;
     private Room selectedRoom = null;
     private long lastUpdateTime = 0;
+    private long lastGhostAttackTime = 0;
+    private static final long GHOST_ATTACK_INTERVAL_MS = 1000;
     private Set<KeyCode> pressedKeys = new HashSet<>();
     private long lastMoveTime = 0;
     private static final long MOVE_COOLDOWN = 300_000_000;
@@ -201,7 +205,7 @@ public class GameGUI extends Application implements GameEventListener {
     }
 
     private Image createBathroomImage() {
-        return new Image(getClass().getResourceAsStream("/images/baño.png"));
+        return new Image(getClass().getResourceAsStream("/images/bano.png"));
     }
 
     private Image createBasementImage() {
@@ -294,6 +298,7 @@ public class GameGUI extends Application implements GameEventListener {
      * - Window scene is switched to menu scene
      */
     private void showMainMenu() {
+        endCurrentGame();
         VBox menuLayout = new VBox(20);
         menuLayout.setAlignment(Pos.CENTER);
         menuLayout.setPadding(new Insets(50));
@@ -354,8 +359,13 @@ public class GameGUI extends Application implements GameEventListener {
      * - gameStarted flag is set to true
      */
     private void startGame(boolean useAdjacencyList) {
+        endCurrentGame();
+        // Register once: starting again must not duplicate every message and dialog
+        gameEngine.removeGameEventListener(this);
         gameEngine.addGameEventListener(this);
         gameEngine.initializeGame(useAdjacencyList);
+        pressedKeys.clear();
+        lastGhostAttackTime = System.currentTimeMillis();
         gameStarted = true;
         generateRoomPositions();
         showGameInterface();
@@ -869,8 +879,10 @@ public class GameGUI extends Application implements GameEventListener {
         // Process movement keys
         processMovementKeys();
 
-        // Check for ghost attacks approximately every second
-        if (System.currentTimeMillis() % 1000 < 50) {
+        // Ghosts in the player's room attack once per second, whatever the frame rate
+        long now = System.currentTimeMillis();
+        if (now - lastGhostAttackTime >= GHOST_ATTACK_INTERVAL_MS) {
+            lastGhostAttackTime = now;
             checkGhostAttacks();
         }
 
@@ -904,17 +916,14 @@ public class GameGUI extends Application implements GameEventListener {
 
                 if (!player.isAlive()) {
                     onGameEvent("¡Has muerto!");
+                    gameStarted = false;
                     gameEngine.restartGame();
 
-                    // Auto-restart after 3 seconds
-                    Platform.runLater(() -> {
-                        try {
-                            Thread.sleep(3000);
-                            showDeathDialog();
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                    });
+                    // Show the result after 3 seconds without blocking the JavaFX thread;
+                    // showAndWait is not allowed inside an animation, so the dialog runs in a later pulse
+                    PauseTransition pause = new PauseTransition(Duration.seconds(3));
+                    pause.setOnFinished(e -> Platform.runLater(this::showDeathDialog));
+                    pause.play();
                     return;
                 }
 
@@ -1331,22 +1340,42 @@ public class GameGUI extends Application implements GameEventListener {
         statsAlert.showAndWait();
     }
 
+    /**
+     * Stops the game loop and the ghosts of the current game, if any.
+     */
+    private void endCurrentGame() {
+        gameStarted = false;
+        if (gameLoop != null) {
+            gameLoop.stop();
+            gameLoop = null;
+        }
+        gameEngine.stopGame();
+    }
+
+    /**
+     * Called by JavaFX when the window closes: stops the ghosts so the program exits.
+     */
+    @Override
+    public void stop() {
+        endCurrentGame();
+    }
+
     @Override
     public void onGameEvent(String message) {
         Platform.runLater(() -> {
             gameLogArea.appendText(message + "\n");
             gameLogArea.setScrollTop(Double.MAX_VALUE);
 
-            // Verificar fin del juego
-            if (!gameEngine.isGameRunning()) {
+            // Verificar fin del juego: solo una vez, y solo cuando el jugador llegó a la salida.
+            // La muerte se maneja en checkGhostAttacks y volver al menú no es un fin de juego.
+            Player player = gameEngine.getPlayer();
+            if (gameStarted && !gameEngine.isGameRunning() && player != null && player.isAlive()
+                    && gameEngine.getFinalRoom().equals(player.getCurrentRoom())) {
+                gameStarted = false;
                 if (gameLoop != null) {
                     gameLoop.stop();
                 }
-
-                // Si el jugador está muerto, ya se manejó en checkGhostAttacks
-                if (gameEngine.getPlayer().isAlive()) {
-                    showGameOverDialog();
-                }
+                showGameOverDialog();
             }
         });
     }
