@@ -25,9 +25,20 @@ Integrative task 2 of Computación y Estructuras Discretas I, Universidad Icesi,
 
 ## Run
 
-Requires JDK 23 or later.
+Requires JDK 17 or later. The Maven wrapper downloads Maven and JavaFX 17.
 
 ```bash
-./mvnw test
-./mvnw javafx:run
+./mvnw test           # 81 JUnit 5 tests (mvnw.cmd on Windows)
+./mvnw javafx:run     # opens the game
 ```
+
+## Tests
+
+- Both graph implementations pass the same unit tests, and a contract test compares their Dijkstra paths with Bellman-Ford on 300 random graphs each. It also checks that removing a vertex leaves no edges behind, that self-loops are rejected and that searches from a missing vertex return nothing.
+- The game engine tests check that the player always starts at the entrance, that every locked room needs an object the player can reach before opening it, that the house holds enough objects to open the exit, and that a new game replaces the ghosts of the previous one.
+
+## Rules
+
+- The player starts at the main entrance. Rooms 10 to 19 start locked: each one opens with a specific object found in a reachable room, or with any key.
+- The exit opens once the player holds at least 8 objects.
+- Each ghost appears in a random room for 3 to 10 seconds and, while the player is in that room, attacks once per second.
