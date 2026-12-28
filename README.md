@@ -2,8 +2,6 @@
 
 JavaFX video game in which the player escapes from a haunted house. The house is a weighted graph of rooms, and the player chooses whether it is stored as an adjacency list or an adjacency matrix.
 
-Integrative task 2 of Computación y Estructuras Discretas I, Universidad Icesi, 2025-1.
-
 **Team:** Juan José Gordillo, Jhoan Manuel Tovar, Juan Pablo Martínez.
 
 ## Features
